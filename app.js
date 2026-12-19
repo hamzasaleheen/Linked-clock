@@ -328,9 +328,9 @@ function renderTimers() {
         el('p', { class: 'sub', text: describeTimer(t) }),
         el('div', { class: 'progress' }, el('span', { 'data-progress': '' })),
         el('div', { class: 'chips' },
-          work.length
-            ? work.map((w) => el('span', { class: 'chip', text: `→ ${w.name}` }))
-            : el('span', { class: 'chip warn', text: 'Work time not linked to a stopwatch' }),
+          // Every timer's work time feeds the built-in lock-in totals.
+          el('span', { class: 'chip', text: '→ Lock-in totals' }),
+          work.map((w) => el('span', { class: 'chip', text: `→ ${w.name}` })),
           rest.map((w) => el('span', { class: 'chip rest', text: `rest → ${w.name}` }))
         ),
         el('div', { class: 'actions' },
