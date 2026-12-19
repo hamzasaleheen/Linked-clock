@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e1116">
+  <title>Linked Clock</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-row">
+      <h1>Linked Clock</h1>
+      <div class="clock" aria-live="off">
+        <time class="clock-time" id="clock-time"></time>
+        <span class="clock-date" id="clock-date"></span>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab" role="tab" data-tab="timers" aria-selected="true">Timers</button>
+      <button class="tab" role="tab" data-tab="stopwatches" aria-selected="false">Stopwatches</button>
+      <button class="tab" role="tab" data-tab="dashboard" aria-selected="false">Dashboard</button>
+    </nav>
+  </header>
+
+  <main class="columns">
+    <section class="panel" id="panel-timers" data-panel="timers">
+      <div class="panel-head">
+        <h2>Timers</h2>
+        <button class="btn primary" id="add-timer">+ New timer</button>
+      </div>
+      <div class="list" id="timer-list"></div>
+      <p class="empty" id="timer-empty">No timers yet. Create one and link it to a stopwatch — every minute it runs is added to that stopwatch's total.</p>
+    </section>
+
+    <section class="panel" id="panel-stopwatches" data-panel="stopwatches">
+      <div class="panel-head">
+        <h2>Stopwatches</h2>
+        <button class="btn primary" id="add-stopwatch">+ New stopwatch</button>
+      </div>
+      <div class="builtin-group" id="builtin-list"></div>
+      <div class="list" id="stopwatch-list"></div>
+      <p class="empty" id="stopwatch-empty">The three lock-in totals above count all work time and reset on their own. Add your own stopwatch to keep a total that never resets: a stopwatch keeps a running total of all the time its linked timers have run. It only goes back to zero if you reset it.</p>
+    </section>
+  </main>
+
+  <section class="panel dashboard" id="panel-dashboard" data-panel="dashboard">
+    <div class="panel-head">
+      <h2>Dashboard</h2>
+    </div>
+
+    <div class="dash-block">
+      <h3>Today</h3>
+      <div class="tiles" id="today-tiles"></div>
+      <div class="commit-bar" id="commit-bar"></div>
+    </div>
+
+    <div class="dash-block">
+      <h3>Days</h3>
+      <div class="tiles" id="day-stats"></div>
+      <div class="chart-wrap" id="day-chart"></div>
+      <div class="table-wrap" data-scroll="days"><table id="day-table"></table></div>
+    </div>
+
+    <div class="dash-block">
+      <h3>Weeks <span class="h-note">(Monday – Sunday)</span></h3>
+      <div class="tiles" id="week-stats"></div>
+      <div class="chart-wrap" id="week-chart"></div>
+      <div class="table-wrap" data-scroll="weeks"><table id="week-table"></table></div>
+    </div>
+
+    <div class="dash-block">
+      <h3>Months</h3>
+      <div class="tiles" id="month-stats"></div>
+      <div class="chart-wrap" id="month-chart"></div>
+      <div class="table-wrap" data-scroll="months"><table id="month-table"></table></div>
+    </div>
+
+    <div class="dash-block">
+      <h3>Commitments</h3>
+      <div class="tiles" id="commit-stats"></div>
+      <div class="table-wrap" data-scroll="commitments"><table id="commit-table"></table></div>
+    </div>
+
+    <div class="dash-block">
+      <h3>Streaks &amp; daily rhythm</h3>
+      <div class="tiles" id="habit-stats"></div>
+    </div>
+
+    <p class="dash-note">Locked-in time is the work time of every timer, counted once (rest never counts). Days end at midnight. Averages, medians and lows only include days, weeks or months you studied.</p>
+    <button class="link-btn danger-link" id="clear-history">Clear dashboard history</button>
+  </section>
+
+  <footer class="app-footer">
+    <button class="link-btn" id="sounds-btn">Ringtones</button>
+    <span aria-hidden="true">·</span>
+    <button class="link-btn" id="export-btn">Export backup</button>
+    <span aria-hidden="true">·</span>
+    <label class="link-btn" for="import-file">Import backup</label>
+    <input type="file" id="import-file" accept="application/json,.json" hidden>
+  </footer>
+
+  <!-- Timer editor -->
+  <dialog id="timer-dialog">
+    <form method="dialog" id="timer-form">
+      <h3 id="timer-dialog-title">New timer</h3>
+
+      <label class="field">
+        <span>Name</span>
+        <input type="text" name="label" maxlength="60" placeholder="e.g. Study session" required>
+      </label>
+
+      <fieldset class="field">
+        <legend>Work time</legend>
+        <div class="hms">
+          <label><input type="number" name="wh" min="0" max="99" inputmode="numeric" value="0"><span>h</span></label>
+          <label><input type="number" name="wm" min="0" max="59" inputmode="numeric" value="20"><span>m</span></label>
+          <label><input type="number" name="ws" min="0" max="59" inputmode="numeric" value="0"><span>s</span></label>
+        </div>
+        <div class="presets" id="presets"></div>
+      </fieldset>
+
+      <fieldset class="field">
+        <legend>Rest time <span class="legend-note">(between rounds — 0 for none)</span></legend>
+        <div class="hms">
+          <label><input type="number" name="rh" min="0" max="99" inputmode="numeric" value="0"><span>h</span></label>
+          <label><input type="number" name="rm" min="0" max="59" inputmode="numeric" value="0"><span>m</span></label>
+          <label><input type="number" name="rs" min="0" max="59" inputmode="numeric" value="0"><span>s</span></label>
+        </div>
+      </fieldset>
+
+      <label class="field">
+        <span>Rounds</span>
+        <input type="number" name="reps" min="1" max="99" inputmode="numeric" value="1" class="reps">
+      </label>
+
+      <p class="summary" id="timer-summary"></p>
+      <p class="hint" id="duration-hint" hidden>Changing work, rest or rounds restarts this timer's countdown. Time it already ran stays on the stopwatches.</p>
+
+      <fieldset class="field">
+        <legend>Work time adds to</legend>
+        <div class="checklist" id="work-links"></div>
+        <div class="inline-add">
+          <input type="text" data-quick-add="work-links" maxlength="60" placeholder="New stopwatch name">
+          <button type="button" class="btn" data-quick-add-btn="work-links">Add</button>
+        </div>
+      </fieldset>
+
+      <fieldset class="field" id="rest-links-field">
+        <legend>Rest time adds to <span class="legend-note">(optional — rest never counts as work)</span></legend>
+        <div class="checklist" id="rest-links"></div>
+        <div class="inline-add">
+          <input type="text" data-quick-add="rest-links" maxlength="60" placeholder="e.g. Total rest">
+          <button type="button" class="btn" data-quick-add-btn="rest-links">Add</button>
+        </div>
+      </fieldset>
+
+      <fieldset class="field">
+        <legend>Ringtone</legend>
+        <div class="ringtone-row">
+          <select name="ringtone" id="ringtone-select"></select>
+          <button type="button" class="btn" id="ringtone-preview">▶ Play</button>
+        </div>
+        <label class="btn upload-btn">
+          Upload a sound…
+          <input type="file" accept="audio/*" id="ringtone-upload" hidden>
+        </label>
+      </fieldset>
+
+      <div class="dialog-actions">
+        <button type="button" class="btn" value="cancel" data-close>Cancel</button>
+        <button type="submit" class="btn primary" value="save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Ringtone library -->
+  <dialog id="sounds-dialog">
+    <form method="dialog">
+      <h3>Ringtones</h3>
+      <p class="sub">Uploaded sounds are stored on this device and can be picked for any timer.</p>
+      <div class="checklist sound-list" id="sound-list"></div>
+      <label class="btn upload-btn">
+        Upload a sound…
+        <input type="file" accept="audio/*" id="sound-upload" hidden>
+      </label>
+      <div class="dialog-actions">
+        <button type="button" class="btn primary" data-close>Done</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Stopwatch editor -->
+  <dialog id="stopwatch-dialog">
+    <form method="dialog" id="stopwatch-form">
+      <h3 id="stopwatch-dialog-title">New stopwatch</h3>
+
+      <label class="field">
+        <span>Name</span>
+        <input type="text" name="label" maxlength="60" placeholder="e.g. Total study time" required>
+      </label>
+
+      <fieldset class="field">
+        <legend>Fed by these timers</legend>
+        <div class="checklist" id="stopwatch-links"></div>
+      </fieldset>
+
+      <div class="dialog-actions">
+        <button type="button" class="btn" value="cancel" data-close>Cancel</button>
+        <button type="submit" class="btn primary" value="save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Daily commitment -->
+  <dialog id="commit-dialog">
+    <form method="dialog" id="commit-form">
+      <h3>Today's commitment</h3>
+      <p class="sub" id="commit-date"></p>
+      <fieldset class="field">
+        <legend>I commit to studying</legend>
+        <div class="hms hm">
+          <label><input type="number" name="ch" min="0" max="23" inputmode="numeric" value="2"><span>h</span></label>
+          <label><input type="number" name="cm" min="0" max="59" inputmode="numeric" value="0"><span>m</span></label>
+        </div>
+        <div class="presets" id="commit-presets"></div>
+      </fieldset>
+      <p class="hint">You can change it from the dashboard until the day ends.</p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="commit-clear" hidden>Remove</button>
+        <button type="button" class="btn" data-close>Skip</button>
+        <button type="submit" class="btn primary">Commit</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="chart-tip" id="chart-tip" role="tooltip" hidden></div>
+
+  <div class="toast-stack" id="toasts" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
