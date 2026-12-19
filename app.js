@@ -899,7 +899,21 @@ function updateClock(now = Date.now()) {
   if (sec === lastClockSecond) return;
   lastClockSecond = sec;
   const d = new Date(now);
-  $('#clock-time').textContent = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  // Hours:minutes big, seconds and AM/PM smaller.
+  const parts = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' }).formatToParts(d);
+  let main = '', secs = '', ampm = '';
+  let seenMinute = false;
+  for (const p of parts) {
+    if (p.type === 'dayPeriod') ampm += p.value;
+    else if (p.type === 'second') secs = p.value;
+    else if (p.type === 'minute') { main += p.value; seenMinute = true; }
+    else if (!seenMinute) main += p.value;
+  }
+  $('#clock-time').replaceChildren(
+    main.trim(),
+    el('span', { class: 'sec', text: `:${secs}` }),
+    ampm ? el('span', { class: 'ampm', text: ampm.trim() }) : ''
+  );
   $('#clock-time').dateTime = d.toISOString();
   $('#clock-date').textContent = d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
 }
