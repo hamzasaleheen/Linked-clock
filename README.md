@@ -75,10 +75,16 @@ offline.
 - Uploaded ringtones aren't included in backups (they can be large). After
   importing on another device, timers that used one fall back to Beeps until
   you upload it there.
-- A web page can't ring an alarm while it's fully closed. The time is still
-  counted correctly; you just won't hear the alarm until you reopen the app.
-  With the app open (or in a background tab, with notifications allowed) you
-  get a sound, vibration and a notification.
+- **Background tabs:** the countdown, tab title and finish check run from a
+  small background worker, and alarm sounds are booked ahead on the audio
+  clock, so they stay on time when you switch to another tab or window.
+  Keep the tab open (it can be in the background) and allow notifications to
+  also get a pop-up.
+- **Fully closed app or a phone that's asleep:** the time is still counted
+  correctly, but no web page can make sound then — iPhones and Android pause
+  web pages when the screen locks or you switch apps. You'll hear the alarm
+  when you come back. Keep the app on screen (or the computer awake) if you
+  need to hear it.
 
 ## Files
 

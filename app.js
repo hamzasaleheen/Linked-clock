@@ -924,9 +924,11 @@ function updateClock(now = Date.now()) {
 function act(t, fn) {
   fn(t);
   if (t.status === 'running') {
-    ensureAudio();
     lastSegment.set(t.id, phaseAt(t, timerElapsed(t)).segment);
     preloadRingtone(t.ringtone);
+    ensureAudio().then(() => bookAlarms(t));
+  } else {
+    bookAlarms(t); // cancels anything booked
   }
   commit();
 }
@@ -939,6 +941,7 @@ function commit() {
 function deleteTimer(t) {
   if (!confirm(`Delete timer "${t.name}"? Time it already added to stopwatches is kept.`)) return;
   settle(t);
+  cancelBooked(t.id);
   state.timers = state.timers.filter((x) => x !== t);
   commit();
 }
@@ -1113,6 +1116,7 @@ timerForm.addEventListener('submit', (e) => {
       t.reps = reps;
       resetRun(t);
     }
+    bookAlarms(t); // length or ringtone may have changed
   } else {
     state.timers.push({
       id: uid(), name, workMs, restMs, reps,
@@ -1344,7 +1348,7 @@ async function deleteSound(s) {
   if (!confirm(`Delete "${s.name}"?${note}`)) return;
   stopPreview();
   await soundDb.remove(s.id).catch(() => {});
-  users.forEach((t) => (t.ringtone = DEFAULT_RINGTONE));
+  users.forEach((t) => { t.ringtone = DEFAULT_RINGTONE; bookAlarms(t); });
   decodedSounds.delete(id);
   await refreshSounds();
   commit();
@@ -1378,13 +1382,15 @@ const activeAlarms = new Set();
 
 function ensureAudio() {
   // Browsers only allow audio after a user gesture, so unlock it on Start.
+  let ready = Promise.resolve();
   try {
     audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
+    if (audioCtx.state === 'suspended') ready = audioCtx.resume().catch(() => {});
   } catch {}
   if ('Notification' in window && Notification.permission === 'default') {
     Notification.requestPermission().catch(() => {});
   }
+  return ready;
 }
 
 function tone(freq, start, dur, { type = 'sine', vol = 0.35, out } = {}) {
@@ -1477,14 +1483,66 @@ function updatePreviewButton() {
   $('#ringtone-preview').textContent = previewSource ? '■ Stop' : '▶ Play';
 }
 
-/** Short cue when switching between work and rest. */
-function phaseCue(kind) {
+/** Short cue when switching between work and rest (now, or at audio time `t0`). */
+function phaseCue(kind, t0 = audioCtx?.currentTime, out = audioCtx?.destination) {
   if (!audioCtx) return;
-  const t0 = audioCtx.currentTime;
-  const out = audioCtx.destination;
   if (kind === 'rest') { tone(880, t0, 0.18, { out }); tone(660, t0 + 0.22, 0.3, { out }); }
   else { tone(660, t0, 0.18, { out }); tone(880, t0 + 0.22, 0.18, { out }); tone(1100, t0 + 0.44, 0.3, { out }); }
-  navigator.vibrate?.(kind === 'rest' ? [200, 100, 200] : [200, 100, 200, 100, 200]);
+}
+
+const vibrateCue = (kind) => navigator.vibrate?.(kind === 'rest' ? [200, 100, 200] : [200, 100, 200, 100, 200]);
+
+// Sounds booked ahead on the audio clock. Browsers slow down JavaScript in
+// background tabs, but audio scheduled with Web Audio still plays on time.
+// timer id -> { out, cues: Set<segment index>, finish: boolean }
+const booked = new Map();
+
+function cancelBooked(id) {
+  const b = booked.get(id);
+  if (!b) return;
+  try { b.out.disconnect(); } catch {}
+  booked.delete(id);
+}
+
+/** (Re)book a running timer's phase cues and final ringtone; cancels them otherwise. */
+async function bookAlarms(t) {
+  cancelBooked(t.id);
+  if (t.status !== 'running' || !audioCtx || audioCtx.state !== 'running') return;
+  const out = audioCtx.createGain();
+  out.connect(audioCtx.destination);
+  const entry = { out, cues: new Set(), finish: false };
+  booked.set(t.id, entry);
+  const e = timerElapsed(t);
+  const nowAudio = audioCtx.currentTime;
+  const at = (ms) => nowAudio + (ms - e) / 1000;
+  const cycle = t.workMs + t.restMs;
+  for (let r = 0; r < t.reps - 1; r++) {
+    const workEnd = r * cycle + t.workMs;
+    const restEnd = (r + 1) * cycle;
+    if (t.restMs > 0 && workEnd > e) { phaseCue('rest', at(workEnd), out); entry.cues.add(r * 2 + 1); }
+    if (restEnd > e) { phaseCue('work', at(restEnd), out); entry.cues.add(r * 2 + 2); }
+  }
+  const when = at(totalLength(t));
+  if (t.ringtone?.startsWith('custom:')) {
+    const buf = await loadCustomBuffer(t.ringtone);
+    if (booked.get(t.id) !== entry) return; // re-booked or cancelled meanwhile
+    if (buf) {
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      src.connect(out);
+      src.start(Math.max(audioCtx.currentTime, when));
+    } else {
+      BUILTIN_PATTERNS.beeps(when, out);
+    }
+  } else {
+    BUILTIN_PATTERNS[(t.ringtone || DEFAULT_RINGTONE).replace('builtin:', '')]?.(when, out);
+  }
+  entry.finish = true;
+}
+
+/** Re-sync bookings with the wall clock (e.g. after the tab was hidden). */
+function bookAllAlarms() {
+  state.timers.forEach((t) => bookAlarms(t));
 }
 
 // ---------------------------------------------------------------------------
@@ -1507,9 +1565,19 @@ function announceFinished(t) {
   let msg = `"${t.name}" finished`;
   if (work) msg += ` — +${fmtDuration(t.reps * t.workMs)} on ${work}`;
   if (rest && t.restMs) msg += `; +${fmtDuration((t.reps - 1) * t.restMs)} rest on ${rest}`;
-  const stopPromise = playRingtone(t.ringtone);
+  // The ringtone was normally booked ahead on the audio clock; play it now only if not.
+  const b = booked.get(t.id);
+  let stop;
+  if (b?.finish) {
+    stop = () => cancelBooked(t.id);
+    setTimeout(() => booked.get(t.id) === b && cancelBooked(t.id), 120_000);
+  } else {
+    cancelBooked(t.id);
+    const stopPromise = playRingtone(t.ringtone);
+    stop = () => stopPromise.then((s) => s());
+  }
   navigator.vibrate?.([300, 150, 300, 150, 300]);
-  toast(msg, { ms: 15000, onClose: () => stopPromise.then((stop) => stop()) });
+  toast(msg, { ms: 15000, onClose: stop });
   if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
     try { new Notification('Timer finished', { body: msg, icon: 'icon.svg', tag: t.id }); } catch {}
   }
@@ -1537,6 +1605,7 @@ $('#import-file').addEventListener('change', async (e) => {
   try {
     const data = normalize(JSON.parse(await file.text()));
     if (!confirm(`Replace everything with this backup (${data.stopwatches.length} stopwatches, ${data.timers.length} timers)?`)) return;
+    [...booked.keys()].forEach(cancelBooked);
     state = data;
     lastSegment.clear();
     commit();
@@ -1548,6 +1617,22 @@ $('#import-file').addEventListener('change', async (e) => {
 
 // ---------------------------------------------------------------------------
 // Main loop
+
+/**
+ * Call fn every `ms`. Uses a tiny Web Worker when possible: browsers heavily
+ * throttle timers in background tabs (Chrome: once a minute after 5 minutes),
+ * but not a worker's, so the countdown, tab title and alarms stay on time.
+ */
+function startTicker(fn, ms) {
+  setInterval(fn, 1000); // backup if the worker can't start or gets paused
+  try {
+    const url = URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${ms});`], { type: 'text/javascript' }));
+    const worker = new Worker(url);
+    worker.onmessage = () => fn();
+  } catch {
+    setInterval(fn, ms);
+  }
+}
 
 let lastSave = 0;
 let lastDashboard = Date.now();
@@ -1569,7 +1654,11 @@ function tick() {
       lastSegment.delete(t.id);
       continue;
     }
-    if (prev != null && segment !== prev) phaseCue(segment % 2 ? 'rest' : 'work');
+    if (prev != null && segment !== prev) {
+      const kind = segment % 2 ? 'rest' : 'work';
+      if (!booked.get(t.id)?.cues.has(segment)) phaseCue(kind);
+      vibrateCue(kind);
+    }
     lastSegment.set(t.id, segment);
   }
   const newDay = dayKey(now) !== currentDay;
@@ -1603,10 +1692,23 @@ saveState();
 render();
 updateClock();
 refreshSounds();
-setInterval(tick, 250);
+startTicker(tick, 250);
 maybePromptCommitment();
 
-document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); else saveState(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { saveState(); return; }
+  tick();
+  bookAllAlarms();
+});
+
+// After a reload, audio stays locked until the next tap or key press.
+const unlockAudio = () => {
+  if (!state.timers.some((t) => t.status === 'running')) return;
+  if (audioCtx?.state === 'running' && state.timers.every((t) => t.status !== 'running' || booked.has(t.id))) return;
+  ensureAudio().then(bookAllAlarms);
+};
+document.addEventListener('pointerdown', unlockAudio, true);
+document.addEventListener('keydown', unlockAudio, true);
 window.addEventListener('pagehide', () => { state.timers.forEach((t) => settle(t)); saveState(); });
 
 navigator.storage?.persist?.().catch(() => {});
