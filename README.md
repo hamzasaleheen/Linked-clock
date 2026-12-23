@@ -78,8 +78,12 @@ offline.
 - **Background tabs:** the countdown, tab title and finish check run from a
   small background worker, and alarm sounds are booked ahead on the audio
   clock, so they stay on time when you switch to another tab or window.
-  Keep the tab open (it can be in the background) and allow notifications to
-  also get a pop-up.
+  **Background mode** (on by default, toggle at the bottom of the page) also
+  plays a tone too quiet to hear while a timer runs, because browsers — Chrome's
+  Energy Saver especially — leave tabs that are playing sound alone. Chrome may
+  show a speaker icon on the tab while it's on. Keep the tab open (it can be in
+  the background) and allow notifications to also get a pop-up. The version
+  number at the bottom of the page shows which copy you have.
 - **Fully closed app or a phone that's asleep:** the time is still counted
   correctly, but no web page can make sound then — iPhones and Android pause
   web pages when the screen locks or you switch apps. You'll hear the alarm

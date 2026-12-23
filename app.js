@@ -22,6 +22,7 @@ const STORAGE_KEY = 'linked-clock-v1';
 const PRESET_MINUTES = [5, 10, 15, 20, 25, 30, 45, 60];
 const MAX_SOUND_BYTES = 15 * 1024 * 1024;
 const DEFAULT_RINGTONE = 'builtin:beeps';
+const APP_VERSION = '2026.12.23';
 
 // ---------------------------------------------------------------------------
 // State & persistence
@@ -926,7 +927,7 @@ function act(t, fn) {
   if (t.status === 'running') {
     lastSegment.set(t.id, phaseAt(t, timerElapsed(t)).segment);
     preloadRingtone(t.ringtone);
-    ensureAudio().then(() => bookAlarms(t));
+    ensureAudio().then(() => { bookAlarms(t); updateKeepAlive(); });
   } else {
     bookAlarms(t); // cancels anything booked
   }
@@ -936,6 +937,7 @@ function act(t, fn) {
 function commit() {
   saveState();
   render();
+  updateKeepAlive();
 }
 
 function deleteTimer(t) {
@@ -1540,6 +1542,39 @@ async function bookAlarms(t) {
   entry.finish = true;
 }
 
+// Background mode: browsers (Chrome's Energy Saver in particular) can slow a
+// hidden tab's JavaScript down to once a minute after only ~10 seconds, but
+// they leave tabs that are playing sound alone. While a timer runs, play a
+// 30 Hz tone at -60 dB: far too quiet to hear, but enough to count as audio.
+const KEEPALIVE_KEY = STORAGE_KEY + ':keepalive';
+let keepAliveNodes = null;
+const keepAliveWanted = () => { try { return localStorage.getItem(KEEPALIVE_KEY) !== 'off'; } catch { return true; } };
+
+function updateKeepAlive() {
+  const want = keepAliveWanted() && state.timers.some((t) => t.status === 'running') && audioCtx?.state === 'running';
+  if (want && !keepAliveNodes) {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.frequency.value = 30;
+    gain.gain.value = 0.001;
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start();
+    keepAliveNodes = { osc, gain };
+  } else if (!want && keepAliveNodes) {
+    try { keepAliveNodes.osc.stop(); keepAliveNodes.gain.disconnect(); } catch {}
+    keepAliveNodes = null;
+  }
+}
+
+const keepAliveToggle = $('#keepalive-toggle');
+keepAliveToggle.checked = keepAliveWanted();
+keepAliveToggle.addEventListener('change', () => {
+  try { localStorage.setItem(KEEPALIVE_KEY, keepAliveToggle.checked ? 'on' : 'off'); } catch {}
+  if (keepAliveToggle.checked) ensureAudio().then(updateKeepAlive);
+  else updateKeepAlive();
+});
+$('#app-version').textContent = `Version ${APP_VERSION}`;
+
 /** Re-sync bookings with the wall clock (e.g. after the tab was hidden). */
 function bookAllAlarms() {
   state.timers.forEach((t) => bookAlarms(t));
@@ -1704,8 +1739,8 @@ document.addEventListener('visibilitychange', () => {
 // After a reload, audio stays locked until the next tap or key press.
 const unlockAudio = () => {
   if (!state.timers.some((t) => t.status === 'running')) return;
-  if (audioCtx?.state === 'running' && state.timers.every((t) => t.status !== 'running' || booked.has(t.id))) return;
-  ensureAudio().then(bookAllAlarms);
+  if (audioCtx?.state === 'running' && keepAliveNodes && state.timers.every((t) => t.status !== 'running' || booked.has(t.id))) return;
+  ensureAudio().then(() => { bookAllAlarms(); updateKeepAlive(); });
 };
 document.addEventListener('pointerdown', unlockAudio, true);
 document.addEventListener('keydown', unlockAudio, true);
