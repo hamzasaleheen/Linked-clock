@@ -1,6 +1,6 @@
 // Network-first service worker: always tries to fetch the latest files,
 // falls back to the cache so the app still opens offline.
-const CACHE = 'linked-clock-v7';
+const CACHE = 'linked-clock-v8';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (e) => {

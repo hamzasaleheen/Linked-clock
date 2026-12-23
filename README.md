@@ -48,6 +48,22 @@ A clock app where **timers feed stopwatches that never reset on their own**.
     finish time, earliest start and latest finish.
   - History starts from when this feature was added; **Clear dashboard
     history** wipes it without touching timers or stopwatches.
+- **Commitment ring:** the big clock sits inside a ring that fills toward
+  today's commitment, with a "only 25m to go — almost there!" nudge in the last
+  half hour and a green ring once you've met it.
+- **Session check-in:** when a timer finishes you're asked how focused you
+  were (😫 / 😐 / 🔥) and where you studied (with your usual places one tap
+  away). The dashboard's *Focus & places* section shows average focus, your
+  most-used and best-focus places, time per place and every session.
+- **Focus mode** (button under the clock, or press **F**): a full-screen view
+  of just the running timer, today's progress and a **Got distracted** button
+  that counts distractions.
+- **Calendar heatmap:** up to a year of days as colored squares (darker =
+  more hours), with commitment-met days outlined.
+- **Look & feel:** background themes (Aurora, Sunset, Ocean, Forest, Plain,
+  and a dim red *Night* mode for late sessions), collapsible dashboard
+  sections, animated alarms, and keyboard shortcuts — **Space** start/pause,
+  **R** reset, **F** focus mode, **Esc** exit.
 - **Export backup / Import backup** at the bottom saves your data to a JSON
   file and loads it back.
 

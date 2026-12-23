@@ -22,7 +22,7 @@ const STORAGE_KEY = 'linked-clock-v1';
 const PRESET_MINUTES = [5, 10, 15, 20, 25, 30, 45, 60];
 const MAX_SOUND_BYTES = 15 * 1024 * 1024;
 const DEFAULT_RINGTONE = 'builtin:beeps';
-const APP_VERSION = '2026.12.23';
+const APP_VERSION = '2026.12.23b';
 
 // ---------------------------------------------------------------------------
 // State & persistence
@@ -32,7 +32,9 @@ let state = loadState();
 function emptyState() {
   // log: per-day locked-in work time, keyed 'YYYY-MM-DD' (local time).
   // commitments: per-day committed study time in ms, same keys.
-  return { stopwatches: [], timers: [], log: {}, commitments: {}, promptedDay: '' };
+  // sessions: finished timer runs with an optional focus rating (1-3) and place.
+  // distractions: per-day count of "Got distracted" taps.
+  return { stopwatches: [], timers: [], log: {}, commitments: {}, promptedDay: '', sessions: [], distractions: {} };
 }
 
 function normalize(raw) {
@@ -81,6 +83,20 @@ function normalize(raw) {
     if (isDay(k) && ms) s.commitments[k] = ms;
   }
   s.promptedDay = typeof raw.promptedDay === 'string' ? raw.promptedDay : '';
+  s.sessions = (Array.isArray(raw.sessions) ? raw.sessions : [])
+    .filter((x) => x && typeof x.id === 'string' && Number(x.end))
+    .map((x) => ({
+      id: x.id,
+      timerName: String(x.timerName ?? 'Timer').slice(0, 60),
+      end: Number(x.end),
+      workMs: Math.max(0, Number(x.workMs) || 0),
+      focus: [1, 2, 3].includes(Number(x.focus)) ? Number(x.focus) : null,
+      place: String(x.place ?? '').trim().slice(0, 40),
+    }));
+  for (const [k, v] of Object.entries(raw.distractions && typeof raw.distractions === 'object' ? raw.distractions : {})) {
+    const n = Math.max(0, Math.floor(Number(v) || 0));
+    if (isDay(k) && n) s.distractions[k] = n;
+  }
   return s;
 }
 
@@ -302,6 +318,7 @@ function render() {
   renderStopwatches();
   renderDashboard();
   updateLive();
+  renderFocusMode();
 }
 
 function renderTimers() {
@@ -466,6 +483,7 @@ function updateLive(now = Date.now()) {
     dot.textContent = working ? 'Counting' : 'Idle';
   }
   updateToday(now);
+  updateFocusMode(now);
 }
 
 function describeTotal(ms) {
@@ -662,10 +680,10 @@ function showTip(col) {
   chartTip.style.top = `${Math.max(8, r.top - h - 8)}px`;
 }
 const hideTip = () => { chartTip.hidden = true; };
-document.addEventListener('pointerover', (e) => { const c = e.target.closest?.('.chart-col'); if (c) showTip(c); });
-document.addEventListener('pointerout', (e) => { if (e.target.closest?.('.chart-col')) hideTip(); });
-document.addEventListener('focusin', (e) => { if (e.target.classList?.contains('chart-col')) showTip(e.target); });
-document.addEventListener('focusout', (e) => { if (e.target.classList?.contains('chart-col')) hideTip(); });
+document.addEventListener('pointerover', (e) => { const c = e.target.closest?.('[data-tip]'); if (c) showTip(c); });
+document.addEventListener('pointerout', (e) => { if (e.target.closest?.('[data-tip]')) hideTip(); });
+document.addEventListener('focusin', (e) => { if (e.target.dataset?.tip) showTip(e.target); });
+document.addEventListener('focusout', (e) => { if (e.target.dataset?.tip) hideTip(); });
 window.addEventListener('scroll', hideTip, { passive: true });
 
 function renderDashboard(now = Date.now()) {
@@ -781,8 +799,130 @@ function renderDashboard(now = Date.now()) {
       : [el('p', { class: 'empty-note', text: 'Streaks and start/finish times appear once you have locked-in time.' })])
   );
 
+  renderHeatmap(today);
+  renderFocusStats();
+
   for (const w of document.querySelectorAll('[data-scroll]')) w.scrollTop = scroll[w.dataset.scroll] || 0;
   updateToday(now);
+}
+
+// --- Calendar heatmap: last 26 weeks, one square per day, Monday at the top.
+const HM_LEVELS = [0, 1, 2, 3]; // hours: >0 → l1, ≥1 → l2, ≥2 → l3, ≥3 → l4
+function heatLevel(ms) {
+  if (ms <= 0) return 0;
+  const h = ms / 3_600_000;
+  return h >= 3 ? 4 : h >= 2 ? 3 : h >= 1 ? 2 : 1;
+}
+
+function renderHeatmap(today) {
+  // As many weeks as fit (up to a year); 26 when the tab is hidden and has no width.
+  const width = $('#heatmap').clientWidth;
+  const weeks = width ? Math.max(12, Math.min(53, Math.floor((width - 34) / 17))) : 26;
+  const first = addDays(weekKey(today), -(weeks - 1) * 7);
+  const cells = [];
+  const months = [];
+  let lastMonth = '';
+  let lastLabelAt = -9;
+  for (let w = 0; w < weeks; w++) {
+    const monday = addDays(first, w * 7);
+    const m = monthKey(monday);
+    // Label a month at its first week, if there's room since the previous label.
+    const label = m !== lastMonth && w - lastLabelAt >= 3;
+    months.push(el('span', { text: label ? keyToDate(monday).toLocaleDateString(undefined, { month: 'short' }) : '' }));
+    if (label) lastLabelAt = w;
+    lastMonth = m;
+    for (let d = 0; d < 7; d++) {
+      const k = addDays(monday, d);
+      if (k > today) { cells.push(el('div', { class: 'hm-cell future' })); continue; }
+      const work = dayWork(k);
+      const result = commitmentResult(k, today);
+      const lines = [fmtDayLong(k), work ? `Locked in: ${fmtHM(work)}` : 'No study time'];
+      if (state.commitments[k]) lines.push(`Commitment: ${fmtHM(state.commitments[k])} — ${{ met: 'met', missed: 'missed', pending: 'in progress' }[result]}`);
+      cells.push(el('div', {
+        class: `hm-cell l${heatLevel(work)}${result === 'met' ? ' met' : ''}${k === today ? ' today' : ''}`,
+        tabindex: '0',
+        'data-tip': lines.join('\n'),
+        'aria-label': lines.join(', '),
+      }));
+    }
+  }
+  const dayNames = ['Mon', '', 'Wed', '', 'Fri', '', 'Sun'];
+  const wrap = $('#heatmap');
+  wrap.replaceChildren(
+    el('div', { class: 'heatmap' },
+      el('div', { class: 'hm-months' }, months),
+      el('div', { class: 'hm-body' },
+        el('div', { class: 'hm-days' }, dayNames.map((n) => el('span', { text: n }))),
+        el('div', { class: 'hm-grid' }, cells)
+      )
+    ),
+    el('div', { class: 'hm-legend' },
+      el('span', { class: 'scale' }, 'Less',
+        ...[0, 1, 2, 3, 4].map((l) => el('i', { class: `hm-cell l${l}`, title: ['None', 'Under 1h', '1–2h', '2–3h', '3h+'][l] })),
+        'More'),
+      el('span', { class: 'scale' }, el('i', { class: 'hm-cell l2 met' }), 'Met commitment'),
+      el('span', { text: 'Squares: none · under 1h · 1–2h · 2–3h · 3h+' })
+    )
+  );
+}
+
+// --- Focus ratings and places
+const FOCUS_LABELS = { 1: '😫 Distracted', 2: '😐 Okay', 3: '🔥 Locked in' };
+const avgFocus = (list) => {
+  const rated = list.filter((x) => x.focus);
+  return rated.length ? rated.reduce((a, x) => a + x.focus, 0) / rated.length : null;
+};
+const fmtFocus = (v) => (v == null ? '—' : `${v.toFixed(1)} / 3 ${v >= 2.5 ? '🔥' : v >= 1.75 ? '😐' : '😫'}`);
+
+function placeStats() {
+  const map = new Map();
+  for (const x of state.sessions) {
+    if (!x.place) continue;
+    const key = x.place.toLowerCase();
+    const cur = map.get(key) || { name: x.place, list: [] };
+    cur.list.push(x);
+    map.set(key, cur);
+  }
+  return [...map.values()].map((p) => ({
+    name: p.name,
+    sessions: p.list.length,
+    work: p.list.reduce((a, x) => a + x.workMs, 0),
+    focus: avgFocus(p.list),
+  }));
+}
+
+function renderFocusStats() {
+  const sessions = state.sessions;
+  const places = placeStats().sort((a, b) => b.work - a.work);
+  const rated = sessions.filter((x) => x.focus);
+  const weekStart = weekKey(dayKey(Date.now()));
+  const weekDistractions = Object.entries(state.distractions).filter(([k]) => k >= weekStart).reduce((a, [, n]) => a + n, 0);
+  const bestPlace = places.filter((p) => p.focus != null && p.sessions >= 2).sort((a, b) => b.focus - a.focus)[0];
+  $('#focus-stats').replaceChildren(
+    ...(sessions.length
+      ? [
+          tile('Average focus', fmtFocus(avgFocus(sessions)), `${rated.length} of ${sessions.length} sessions rated`),
+          tile('Locked-in sessions', `${sessions.filter((x) => x.focus === 3).length}`, 'rated 🔥'),
+          places[0] ? tile('Most-used place', places[0].name, `${fmtHM(places[0].work)} over ${plural(places[0].sessions, 'session')}`) : null,
+          bestPlace ? tile('Best place to focus', bestPlace.name, `average ${bestPlace.focus.toFixed(1)} / 3`) : null,
+          tile('Distractions this week', `${weekDistractions}`, 'tapped in focus mode'),
+        ]
+      : [el('p', { class: 'empty-note', text: 'When a timer finishes you\'ll be asked how focused you were and where you studied. Your answers show up here.' })])
+  );
+  $('#place-table').replaceChildren(...table(
+    ['Place', 'Sessions', 'Work time', 'Avg focus'],
+    places.map((p) => [p.name, `${p.sessions}`, fmtHM(p.work), fmtFocus(p.focus)])
+  ));
+  $('#session-table').replaceChildren(...table(
+    ['Finished', 'Timer', 'Work', 'Focus', 'Place'],
+    [...sessions].sort((a, b) => b.end - a.end).slice(0, 200).map((x) => [
+      `${fmtDay(dayKey(x.end))}, ${fmtTimeOfDay(x.end)}`,
+      x.timerName,
+      fmtHM(x.workMs),
+      x.focus ? FOCUS_LABELS[x.focus] : '—',
+      x.place || '—',
+    ])
+  ));
 }
 
 function resultCell(r) {
@@ -803,6 +943,7 @@ function updateToday(now = Date.now()) {
     ['Started', d?.firstStart ? fmtTimeOfDay(d.firstStart) : '—'],
     ['Ended', working ? 'Still going' : d?.lastEnd ? fmtTimeOfDay(d.lastEnd) : '—'],
     ['Commitment', c ? fmtHM(c) : 'Not set'],
+    ['Distractions', `${state.distractions[today] || 0}`],
   ];
   if (tilesEl.children.length !== values.length) tilesEl.replaceChildren(...values.map(([l, v]) => tile(l, v)));
   values.forEach(([, v], i) => { tilesEl.children[i].querySelector('.tile-value').textContent = v; });
@@ -822,6 +963,7 @@ function updateToday(now = Date.now()) {
   bar.classList.toggle('met', !!c && work >= c);
   const prog = $('[data-commit-progress]', bar);
   if (prog) prog.style.width = `${Math.min(100, (work / c) * 100)}%`;
+  updateRing(work, c);
   $('[data-commit-text]', bar).textContent = !c
     ? 'No commitment for today yet.'
     : work >= c
@@ -829,11 +971,39 @@ function updateToday(now = Date.now()) {
       : `${fmtHM(c - work)} to go (${Math.floor((work / c) * 100)}% of ${fmtHM(c)}).`;
 }
 
+/** Ring around the big clock: fills toward today's commitment. */
+let ringKey = '';
+function updateRing(work, c) {
+  const wrap = $('.ring-wrap');
+  const pctDone = c ? Math.min(100, (work / c) * 100) : 0;
+  $('#ring-fill').style.strokeDasharray = `${pctDone} 100`;
+  wrap.classList.toggle('met', !!c && work >= c);
+  wrap.classList.toggle('none', !c);
+  const left = c - work;
+  const state_ = !c ? 'none' : work >= c ? 'met' : left <= 30 * 60000 ? 'close' : 'open';
+  const note = $('#ring-note');
+  const text = state_ === 'met' ? `Commitment met! 🎉 ${fmtHM(work)} today`
+    : state_ === 'close' ? `Only ${fmtHM(Math.max(60000, left))} to go — almost there!`
+    : state_ === 'open' ? `${fmtHM(left)} to go · ${Math.floor(pctDone)}% of ${fmtHM(c)}`
+    : '';
+  const key = state_ + text;
+  if (key === ringKey) return;
+  ringKey = key;
+  note.className = `ring-note ${state_}`;
+  if (state_ === 'none') {
+    note.replaceChildren(el('button', { type: 'button', text: "Set today's commitment", onclick: () => openCommitDialog() }));
+  } else {
+    note.textContent = text;
+  }
+}
+
 $('#clear-history').addEventListener('click', () => {
-  if (!confirm('Clear all dashboard history (daily, weekly and monthly lock-in time and commitments)? Your timers and stopwatches are not affected. This can\'t be undone.')) return;
+  if (!confirm('Clear all dashboard history (daily, weekly and monthly lock-in time, commitments, focus ratings and places)? Your timers and stopwatches are not affected. This can\'t be undone.')) return;
   state.timers.forEach((t) => settle(t));
   state.log = {};
   state.commitments = {};
+  state.sessions = [];
+  state.distractions = {};
   commit();
 });
 
@@ -923,6 +1093,7 @@ function updateClock(now = Date.now()) {
 // Actions
 
 function act(t, fn) {
+  lastTimerId = t.id;
   fn(t);
   if (t.status === 'running') {
     lastSegment.set(t.id, phaseAt(t, timerElapsed(t)).segment);
@@ -1617,6 +1788,252 @@ function announceFinished(t) {
     try { new Notification('Timer finished', { body: msg, icon: 'icon.svg', tag: t.id }); } catch {}
   }
   timerList.querySelector(`[data-timer="${CSS.escape(t.id)}"]`)?.classList.add('ringing');
+  ringHero();
+  const session = { id: uid(), timerName: t.name, end: Date.now(), workMs: t.reps * t.workMs, focus: null, place: '' };
+  state.sessions.push(session);
+  saveState();
+  queueReview(session);
+}
+
+function ringHero() {
+  for (const node of [$('#hero'), $('#focus-mode')]) {
+    node.classList.remove('ringing');
+    void node.offsetWidth; // restart the animation
+    node.classList.add('ringing');
+  }
+  clearTimeout(ringHero.timer);
+  ringHero.timer = setTimeout(() => { $('#hero').classList.remove('ringing'); $('#focus-mode').classList.remove('ringing'); }, 10_000);
+}
+
+function flashTimerCard(t) {
+  const card = timerList.querySelector(`[data-timer="${CSS.escape(t.id)}"]`);
+  if (!card) return;
+  card.classList.remove('phase-flash');
+  void card.offsetWidth;
+  card.classList.add('phase-flash');
+}
+
+// ---------------------------------------------------------------------------
+// End-of-session check-in: focus rating and place
+
+const reviewDialog = $('#review-dialog');
+const reviewForm = $('#review-form');
+const reviewQueue = [];
+let reviewing = null;
+
+function queueReview(session) {
+  reviewQueue.push(session);
+  showNextReview();
+}
+
+function showNextReview() {
+  if (reviewing || !reviewQueue.length || document.querySelector('dialog[open]')) return;
+  reviewing = reviewQueue.shift();
+  reviewForm.reset();
+  $('#review-summary').textContent = `${reviewing.timerName} · ${fmtHM(reviewing.workMs)} of work, finished at ${fmtTimeOfDay(reviewing.end)}`;
+  // Suggest the places used most, most recent first on ties.
+  const counts = new Map();
+  for (const x of [...state.sessions].sort((a, b) => b.end - a.end)) {
+    if (!x.place) continue;
+    const key = x.place.toLowerCase();
+    counts.set(key, { name: counts.get(key)?.name || x.place, n: (counts.get(key)?.n || 0) + 1 });
+  }
+  const top = [...counts.values()].sort((a, b) => b.n - a.n).slice(0, 6);
+  $('#place-chips').replaceChildren(...top.map((p) =>
+    el('button', { type: 'button', class: 'btn', text: p.name, onclick: () => { reviewForm.elements.place.value = p.name; } })
+  ));
+  if ($('#focus-mode').hidden === false) exitFocusMode();
+  reviewDialog.showModal();
+}
+
+reviewForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const x = reviewing && state.sessions.find((s_) => s_.id === reviewing.id);
+  if (x) {
+    const f = Number(reviewForm.elements.focus.value);
+    x.focus = [1, 2, 3].includes(f) ? f : null;
+    x.place = reviewForm.elements.place.value.trim().slice(0, 40);
+  }
+  reviewDialog.close();
+  commit();
+});
+
+reviewDialog.querySelector('[data-close]').addEventListener('click', () => reviewDialog.close());
+
+reviewDialog.addEventListener('close', () => {
+  reviewing = null;
+  setTimeout(showNextReview, 300);
+});
+
+// Another dialog closing may free the screen for a waiting check-in.
+document.addEventListener('close', (e) => { if (e.target !== reviewDialog) setTimeout(showNextReview, 300); }, true);
+
+// ---------------------------------------------------------------------------
+// Focus mode
+
+const focusMode = $('#focus-mode');
+let lastTimerId = null; // the timer Space / focus mode act on when none is running
+
+function focusTimer() {
+  return state.timers.find((t) => t.status === 'running')
+    || state.timers.find((t) => t.id === lastTimerId)
+    || state.timers.find((t) => t.status === 'paused')
+    || state.timers[0]
+    || null;
+}
+
+function openFocusMode() {
+  focusMode.hidden = false;
+  document.body.style.overflow = 'hidden';
+  focusMode.requestFullscreen?.().catch(() => {});
+  renderFocusMode();
+}
+
+function exitFocusMode() {
+  focusMode.hidden = true;
+  document.body.style.overflow = '';
+  if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+}
+
+$('#focus-btn').addEventListener('click', openFocusMode);
+$('#focus-exit').addEventListener('click', exitFocusMode);
+document.addEventListener('fullscreenchange', () => {
+  // Leaving full screen (e.g. with Esc) also leaves focus mode.
+  if (!document.fullscreenElement && !focusMode.hidden && focusMode.dataset.wasFull === '1') exitFocusMode();
+  focusMode.dataset.wasFull = document.fullscreenElement ? '1' : '0';
+});
+
+$('#distracted-btn').addEventListener('click', () => {
+  const k = dayKey(Date.now());
+  state.distractions[k] = (state.distractions[k] || 0) + 1;
+  saveState();
+  updateFocusMode();
+  updateToday();
+  toast('Noted. Take a breath and get back to it 💪', { ms: 2500 });
+});
+
+let focusControlsKey = '';
+function renderFocusMode() {
+  if (focusMode.hidden) return;
+  const t = focusTimer();
+  const key = t ? `${t.id}|${t.status}` : 'none';
+  if (key !== focusControlsKey) {
+    focusControlsKey = key;
+    const controls = $('#focus-controls');
+    if (!t) {
+      controls.replaceChildren(el('p', { class: 'focus-phase', text: 'Create a timer first, then come back here.' }));
+    } else {
+      controls.replaceChildren(...[
+        t.status === 'running'
+          ? el('button', { class: 'btn', text: 'Pause', onclick: () => act(t, pauseTimer) })
+          : el('button', { class: 'btn go', text: t.status === 'paused' ? 'Resume' : t.status === 'done' ? 'Restart' : 'Start', onclick: () => act(t, startTimer) }),
+        el('button', { class: 'btn', text: 'Reset', disabled: t.status === 'idle', onclick: () => act(t, resetTimer) }),
+        state.timers.length > 1 ? el('button', { class: 'btn', text: 'Switch timer', onclick: () => {
+          const i = state.timers.indexOf(t);
+          lastTimerId = state.timers[(i + 1) % state.timers.length].id;
+          if (t.status !== 'running') renderFocusMode();
+          else toast('Pause the running timer to switch.', { ms: 2500 });
+        } }) : null,
+      ].filter(Boolean));
+    }
+  }
+  updateFocusMode();
+}
+
+function updateFocusMode(now = Date.now()) {
+  if (focusMode.hidden) return;
+  if (!focusMode.hidden) {
+    const t = focusTimer();
+    if ((t ? `${t.id}|${t.status}` : 'none') !== focusControlsKey) return renderFocusMode();
+    $('#focus-now').textContent = new Date(now).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    if (t) {
+      const p = phaseAt(t, timerElapsed(t, now));
+      const kind = t.status === 'idle' ? 'work' : p.kind;
+      focusMode.classList.toggle('work', t.status === 'running' && kind === 'work');
+      focusMode.classList.toggle('rest', kind === 'rest');
+      $('#focus-name').textContent = t.name;
+      $('#focus-remaining').textContent = t.status === 'idle' ? fmtClock(t.workMs) : fmtRemaining(p.remaining);
+      $('#focus-phase').textContent = t.status === 'done' ? 'Done — nice work!'
+        : `${kind === 'rest' ? 'Rest' : 'Work'}${isInterval(t) ? ` · round ${t.status === 'idle' ? 1 : p.round} of ${t.reps}` : ''}${t.status === 'paused' ? ' · paused' : ''}`;
+    } else {
+      $('#focus-name').textContent = '';
+      $('#focus-remaining').textContent = new Date(now).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+      $('#focus-phase').textContent = '';
+    }
+    const today = dayKey(now);
+    const work = dayWork(today);
+    const c = state.commitments[today];
+    $('#focus-today').textContent = c
+      ? `Today ${fmtClock(work, { alwaysHours: true })} · ${work >= c ? 'commitment met 🎉' : `${fmtHM(c - work)} to go`}`
+      : `Today ${fmtClock(work, { alwaysHours: true })} locked in`;
+    $('#focus-bar').style.width = c ? `${Math.min(100, (work / c) * 100)}%` : '0%';
+    const n = state.distractions[today] || 0;
+    $('#distract-count').textContent = n ? `(${n} today)` : '';
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Keyboard shortcuts: Space start/pause, R reset, F focus mode, Esc exit
+
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open]')) return;
+  const t = focusTimer();
+  if (e.key === ' ' || e.code === 'Space') {
+    if (e.target.closest?.('button')) return; // let Space press the focused button
+    e.preventDefault();
+    if (t) act(t, t.status === 'running' ? pauseTimer : startTimer);
+  } else if (e.key === 'r' || e.key === 'R') {
+    if (t && t.status !== 'idle') act(t, resetTimer);
+  } else if (e.key === 'f' || e.key === 'F') {
+    focusMode.hidden ? openFocusMode() : exitFocusMode();
+  } else if (e.key === 'Escape' && !focusMode.hidden) {
+    exitFocusMode();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Background themes
+
+const THEME_KEY = STORAGE_KEY + ':bg';
+function applyTheme(name) {
+  if (name && name !== 'aurora') document.documentElement.dataset.bg = name;
+  else delete document.documentElement.dataset.bg;
+  const meta = document.querySelectorAll('meta[name="theme-color"]');
+  const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  meta.forEach((m) => m.setAttribute('content', bg || m.getAttribute('content')));
+}
+const themeSelect = $('#theme-select');
+try { themeSelect.value = localStorage.getItem(THEME_KEY) || 'aurora'; } catch {}
+applyTheme(themeSelect.value);
+themeSelect.addEventListener('change', () => {
+  try { localStorage.setItem(THEME_KEY, themeSelect.value); } catch {}
+  applyTheme(themeSelect.value);
+});
+
+// ---------------------------------------------------------------------------
+// Collapsible dashboard sections (remembered per device)
+
+const COLLAPSE_KEY = STORAGE_KEY + ':collapsed';
+let collapsed = new Set();
+try { collapsed = new Set(JSON.parse(localStorage.getItem(COLLAPSE_KEY) || '[]')); } catch {}
+for (const block of document.querySelectorAll('.dash-block[data-key]')) {
+  const h = block.querySelector(':scope > h3');
+  const sync = () => {
+    const isCollapsed = collapsed.has(block.dataset.key);
+    block.classList.toggle('collapsed', isCollapsed);
+    h.setAttribute('aria-expanded', String(!isCollapsed));
+  };
+  h.setAttribute('role', 'button');
+  h.tabIndex = 0;
+  const toggle = () => {
+    collapsed.has(block.dataset.key) ? collapsed.delete(block.dataset.key) : collapsed.add(block.dataset.key);
+    try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...collapsed])); } catch {}
+    sync();
+  };
+  h.addEventListener('click', toggle);
+  h.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+  sync();
 }
 
 // ---------------------------------------------------------------------------
@@ -1693,6 +2110,7 @@ function tick() {
       const kind = segment % 2 ? 'rest' : 'work';
       if (!booked.get(t.id)?.cues.has(segment)) phaseCue(kind);
       vibrateCue(kind);
+      flashTimerCard(t);
     }
     lastSegment.set(t.id, segment);
   }

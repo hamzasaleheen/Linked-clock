@@ -78,13 +78,13 @@ body::before {
 }
 
 /* Hero clock */
-.hero { text-align: center; padding: 28px 16px 18px; }
+.hero { text-align: center; padding: 22px 16px 14px; display: flex; flex-direction: column; align-items: center; }
 .app-name { margin: 0 0 4px; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase; color: var(--muted); }
 .clock-time {
   display: block;
   font-variant-numeric: tabular-nums;
   font-weight: 700;
-  font-size: clamp(4rem, 19vw, 8.5rem);
+  font-size: clamp(2.9rem, 14.5vw, 6.2rem);
   line-height: 1;
   letter-spacing: -0.035em;
   color: var(--text);
@@ -96,7 +96,7 @@ body::before {
 }
 .clock-time .sec { font-size: 0.36em; letter-spacing: 0; margin-left: 0.08em; opacity: 0.7; }
 .clock-time .ampm { font-size: 0.26em; letter-spacing: 0.04em; margin-left: 0.3em; opacity: 0.7; vertical-align: 0.9em; }
-.clock-date { margin-top: 10px; color: var(--muted); font-size: clamp(0.95rem, 3.6vw, 1.15rem); font-weight: 500; }
+.clock-date { margin-top: 8px; color: var(--muted); font-size: clamp(0.95rem, 3.6vw, 1.15rem); font-weight: 500; }
 
 .tabs-bar {
   position: sticky;
@@ -345,3 +345,121 @@ select {
 .bg-toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; flex-basis: 100%; justify-content: center; }
 .bg-toggle input { accent-color: var(--accent); width: 16px; height: 16px; }
 .version { flex-basis: 100%; text-align: center; font-size: 0.75rem; opacity: 0.7; }
+
+/* Commitment ring around the clock */
+.ring-wrap { position: relative; width: min(470px, 90vw); aspect-ratio: 1; display: grid; place-items: center; margin-top: 4px; }
+.ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.ring circle { fill: none; stroke-width: 7; }
+.ring-track { stroke: color-mix(in srgb, var(--text) 10%, transparent); }
+.ring-fill { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 0 100; transition: stroke-dasharray 0.6s ease, stroke 0.3s; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 55%, transparent)); }
+.ring-wrap.met .ring-fill { stroke: var(--running); filter: drop-shadow(0 0 8px color-mix(in srgb, var(--running) 60%, transparent)); }
+.ring-wrap.none .ring-fill { stroke: transparent; filter: none; }
+.ring-inner { position: relative; padding: 0 12%; }
+.ring-note { margin-top: 10px; font-size: clamp(0.85rem, 3.4vw, 1rem); font-weight: 600; color: var(--muted); min-height: 1.4em; }
+.ring-note.close { color: var(--accent); }
+.ring-note.met { color: var(--running); }
+.ring-note button { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.btn.ghost { background: color-mix(in srgb, var(--surface) 60%, transparent); }
+.focus-open { margin-top: 6px; }
+
+/* Alarm animations */
+.hero.ringing .clock-time { animation: clock-pulse 0.8s ease-in-out 12; }
+.hero.ringing .ring-fill { animation: ring-flash 0.8s ease-in-out 12; }
+@keyframes clock-pulse { 50% { transform: scale(1.04); filter: drop-shadow(0 0 40px var(--accent)); } }
+@keyframes ring-flash { 50% { stroke-width: 11; } }
+.card.phase-flash { animation: phase-flash 0.6s ease-in-out 3; }
+@keyframes phase-flash { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--rest) 50%, transparent); } }
+.card.work.phase-flash { animation-name: phase-flash-work; }
+@keyframes phase-flash-work { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--running) 50%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .hero.ringing .clock-time, .hero.ringing .ring-fill, .card.phase-flash, .card.ringing, .focus-mode.ringing .focus-remaining { animation: none; } }
+
+/* Focus mode */
+.focus-mode { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: calc(16px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom)); background: var(--bg); isolation: isolate; text-align: center; }
+.focus-mode::before { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(70vmax 50vmax at 50% 0%, var(--glow-1), transparent 70%), radial-gradient(60vmax 40vmax at 50% 110%, var(--glow-2), transparent 70%), var(--bg); }
+.focus-mode[hidden] { display: none; }
+.focus-exit { position: absolute; top: calc(12px + env(safe-area-inset-top)); right: 16px; }
+.focus-now { color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 600; font-size: 1.1rem; margin-top: 6px; }
+.focus-body { display: grid; gap: 10px; justify-items: center; }
+.focus-name { font-size: clamp(1.1rem, 4vw, 1.5rem); font-weight: 700; }
+.focus-remaining { font-size: clamp(5rem, 26vw, 15rem); font-weight: 700; line-height: 1; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; color: var(--clock-a); text-shadow: 0 8px 50px var(--clock-glow); }
+.focus-mode.rest .focus-remaining { color: var(--rest); }
+.focus-mode.ringing .focus-remaining { animation: clock-pulse 0.8s ease-in-out 12; }
+.focus-phase { font-weight: 600; color: var(--muted); font-size: 1.05rem; }
+.focus-mode.work .focus-phase { color: var(--running); }
+.focus-mode.rest .focus-phase { color: var(--rest); }
+.focus-controls { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 8px; }
+.focus-controls .btn { min-height: 46px; padding: 10px 22px; font-size: 1rem; }
+.focus-foot { width: min(520px, 100%); display: grid; gap: 10px; }
+.focus-today { color: var(--muted); font-size: 0.95rem; }
+.focus-bar { height: 8px; margin: 0; }
+.focus-bar > span { background: var(--accent); }
+.distracted-btn { justify-self: center; }
+
+/* End-of-session check-in */
+.focus-choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.focus-choices label { cursor: pointer; }
+.focus-choices input { position: absolute; opacity: 0; pointer-events: none; }
+.focus-choices span { display: grid; justify-items: center; gap: 4px; padding: 12px 6px; border-radius: 12px; border: 2px solid var(--border); background: var(--surface-2); font-size: 0.85rem; font-weight: 600; color: var(--muted); }
+.focus-choices b { font-size: 1.8rem; line-height: 1; }
+.focus-choices input:checked + span { border-color: var(--accent); color: var(--text); background: color-mix(in srgb, var(--accent) 14%, var(--surface-2)); }
+.focus-choices input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Calendar heatmap */
+/* rtl on the scroller makes it start scrolled to the newest weeks on narrow screens */
+.heatmap-wrap { overflow-x: auto; padding-bottom: 4px; direction: rtl; }
+.heatmap-wrap > * { direction: ltr; }
+.heatmap { display: grid; margin-left: auto; grid-template-columns: auto; gap: 4px; width: max-content; }
+.hm-months { display: grid; grid-auto-flow: column; grid-auto-columns: 14px; gap: 3px; margin-left: 30px; font-size: 0.7rem; color: var(--muted); height: 14px; }
+.hm-months span { white-space: nowrap; overflow: visible; }
+.hm-body { display: flex; gap: 6px; }
+.hm-days { display: grid; grid-template-rows: repeat(7, 14px); gap: 3px; font-size: 0.65rem; color: var(--muted); width: 24px; text-align: right; line-height: 14px; }
+.hm-grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 14px); grid-auto-columns: 14px; gap: 3px; }
+.hm-cell { border-radius: 3px; background: var(--surface-2); outline-offset: 1px; }
+.hm-cell.future { visibility: hidden; }
+.hm-cell.l1 { background: color-mix(in srgb, var(--accent) 30%, var(--surface-2)); }
+.hm-cell.l2 { background: color-mix(in srgb, var(--accent) 52%, var(--surface-2)); }
+.hm-cell.l3 { background: color-mix(in srgb, var(--accent) 75%, var(--surface-2)); }
+.hm-cell.l4 { background: var(--accent); }
+.hm-cell.met { box-shadow: inset 0 0 0 2px var(--running); }
+.hm-cell.today { outline: 2px solid var(--text); }
+.hm-cell:focus-visible { outline: 2px solid var(--accent); }
+.hm-legend { justify-content: flex-start; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 0.75rem; color: var(--muted); margin-top: 10px; }
+.hm-legend .scale { display: inline-flex; align-items: center; gap: 3px; }
+.hm-legend .hm-cell { display: inline-block; width: 12px; height: 12px; }
+
+/* Collapsible dashboard sections */
+.dash-block[data-key] > h3 { cursor: pointer; user-select: none; display: flex; align-items: baseline; gap: 6px; margin-bottom: 12px; }
+.dash-block[data-key] > h3::after { content: "▾"; margin-left: auto; color: var(--muted); font-size: 0.9rem; transition: transform 0.2s; }
+.dash-block.collapsed > h3 { margin-bottom: 0; }
+.dash-block.collapsed > h3::after { transform: rotate(-90deg); }
+.dash-block.collapsed > :not(h3) { display: none !important; }
+.dash-block[data-key] > h3:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
+
+/* Footer extras */
+.theme-pick { display: inline-flex; align-items: center; gap: 6px; }
+.theme-pick select { padding: 4px 8px; font-size: 0.85rem; }
+.shortcuts { flex-basis: 100%; text-align: center; font-size: 0.75rem; }
+.shortcuts kbd { font: inherit; font-size: 0.72rem; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; background: var(--surface-2); }
+@media (hover: none) { .shortcuts { display: none; } }
+
+/* Background themes. Aurora is the default in :root. */
+:root[data-bg="sunset"] { --bg: #140b12; --bg-top: #2a1020; --glow-1: rgb(255 94 98 / 0.32); --glow-2: rgb(255 175 64 / 0.24); --glow-3: rgb(186 85 211 / 0.2); --clock-a: #ffffff; --clock-b: #ffc6a8; --clock-glow: rgb(255 120 90 / 0.35); }
+:root[data-bg="ocean"] { --bg: #06121a; --bg-top: #0a2233; --glow-1: rgb(0 150 199 / 0.32); --glow-2: rgb(72 202 228 / 0.22); --glow-3: rgb(30 80 200 / 0.25); --clock-a: #ffffff; --clock-b: #a8e6ff; --clock-glow: rgb(0 160 220 / 0.35); }
+:root[data-bg="forest"] { --bg: #08120c; --bg-top: #0f2416; --glow-1: rgb(52 168 83 / 0.3); --glow-2: rgb(160 200 80 / 0.18); --glow-3: rgb(20 120 110 / 0.22); --clock-a: #ffffff; --clock-b: #c7f0c2; --clock-glow: rgb(52 168 83 / 0.3); }
+:root[data-bg="plain"] { --glow-1: transparent; --glow-2: transparent; --glow-3: transparent; --bg-top: var(--bg); --clock-a: var(--text); --clock-b: var(--text); --clock-glow: transparent; }
+@media (prefers-color-scheme: light) {
+  :root[data-bg="sunset"] { --bg: #fff6f0; --bg-top: #ffe6dc; --glow-1: rgb(255 128 112 / 0.35); --glow-2: rgb(255 190 92 / 0.32); --glow-3: rgb(214 120 220 / 0.22); --clock-a: #3a1020; --clock-b: #c2410c; --clock-glow: rgb(255 120 90 / 0.18); }
+  :root[data-bg="ocean"] { --bg: #f1f8fc; --bg-top: #dff1fb; --glow-1: rgb(56 189 248 / 0.32); --glow-2: rgb(45 212 191 / 0.24); --glow-3: rgb(99 102 241 / 0.18); --clock-a: #062a40; --clock-b: #0369a1; --clock-glow: rgb(14 165 233 / 0.18); }
+  :root[data-bg="forest"] { --bg: #f3f8f1; --bg-top: #e4f2df; --glow-1: rgb(74 222 128 / 0.3); --glow-2: rgb(190 220 90 / 0.28); --glow-3: rgb(45 160 140 / 0.2); --clock-a: #12301a; --clock-b: #2f7d3a; --clock-glow: rgb(52 168 83 / 0.16); }
+  :root[data-bg="plain"] { --bg-top: var(--bg); }
+}
+/* Night: dim red light for late sessions, in either system theme. */
+:root[data-bg="night"] {
+  color-scheme: dark;
+  --bg: #000000; --bg-top: #0a0101; --surface: #120606; --surface-2: #1d0909; --border: #3d1414;
+  --text: #ff8f80; --muted: #b5574b; --accent: #ff4b3a; --accent-ink: #1a0000;
+  --running: #ff7a66; --rest: #d9534f; --danger: #ff3b30;
+  --glow-1: rgb(120 0 0 / 0.35); --glow-2: rgb(80 0 10 / 0.3); --glow-3: rgb(60 0 0 / 0.3);
+  --clock-a: #ff9c8e; --clock-b: #ff4b3a; --clock-glow: rgb(255 40 20 / 0.25);
+}
+:root[data-bg="night"] .btn.go { color: #1a0000; }
