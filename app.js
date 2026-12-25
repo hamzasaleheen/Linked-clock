@@ -22,7 +22,7 @@ const STORAGE_KEY = 'linked-clock-v1';
 const PRESET_MINUTES = [5, 10, 15, 20, 25, 30, 45, 60];
 const MAX_SOUND_BYTES = 15 * 1024 * 1024;
 const DEFAULT_RINGTONE = 'builtin:beeps';
-const APP_VERSION = '2026.12.23b';
+const APP_VERSION = '2026.12.25';
 
 // ---------------------------------------------------------------------------
 // State & persistence
@@ -2005,11 +2005,125 @@ function applyTheme(name) {
 }
 const themeSelect = $('#theme-select');
 try { themeSelect.value = localStorage.getItem(THEME_KEY) || 'aurora'; } catch {}
-applyTheme(themeSelect.value);
 themeSelect.addEventListener('change', () => {
   try { localStorage.setItem(THEME_KEY, themeSelect.value); } catch {}
-  applyTheme(themeSelect.value);
+  updateAutoNight({ force: true });
 });
+
+// --- Automatic night mode: red light from sunset to sunrise.
+// Sun times are computed on the device (no network) from a rough location:
+// the browser's location if allowed, otherwise a guess from the time zone.
+
+const AUTO_NIGHT_KEY = STORAGE_KEY + ':autonight';
+const LOCATION_KEY = STORAGE_KEY + ':location';
+const autoNightToggle = $('#auto-night-toggle');
+const readLS = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const writeLS = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+
+function savedLocation() {
+  try {
+    const loc = JSON.parse(readLS(LOCATION_KEY) || 'null');
+    if (loc && Number.isFinite(loc.lat) && Number.isFinite(loc.lon)) return { ...loc, exact: true };
+  } catch {}
+  // Guess: longitude from the standard-time UTC offset, a mid-latitude for latitude.
+  const year = new Date().getFullYear();
+  const stdOffset = Math.max(new Date(year, 0, 1).getTimezoneOffset(), new Date(year, 6, 1).getTimezoneOffset());
+  return { lat: 40, lon: -stdOffset / 4, exact: false };
+}
+
+/**
+ * Sunrise and sunset (ms) for the local calendar day of `date`, using the
+ * standard solar position formulas (as in the SunCalc library).
+ * Returns { sunrise, sunset } or { always: 'day' | 'night' } near the poles.
+ */
+function sunTimes(date, lat, lon) {
+  const rad = Math.PI / 180, dayMs = 86_400_000, J1970 = 2440588, J2000 = 2451545, J0 = 0.0009;
+  const fromJulian = (j) => (j + 0.5 - J1970) * dayMs;
+  const noon = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12).getTime();
+  const days = noon / dayMs - 0.5 + J1970 - J2000;
+  const lw = -lon * rad, phi = lat * rad, tilt = 23.4397 * rad;
+  const n = Math.round(days - J0 - lw / (2 * Math.PI));
+  const transit = (ht) => J0 + (ht + lw) / (2 * Math.PI) + n;
+  const ds = transit(0);
+  const M = rad * (357.5291 + 0.98560028 * ds);
+  const L = M + rad * (1.9148 * Math.sin(M) + 0.02 * Math.sin(2 * M) + 0.0003 * Math.sin(3 * M)) + rad * 102.9372 + Math.PI;
+  const dec = Math.asin(Math.sin(tilt) * Math.sin(L));
+  const julian = (x) => J2000 + x + 0.0053 * Math.sin(M) - 0.0069 * Math.sin(2 * L);
+  const cosW = (Math.sin(-0.833 * rad) - Math.sin(phi) * Math.sin(dec)) / (Math.cos(phi) * Math.cos(dec));
+  if (cosW > 1) return { always: 'night' };
+  if (cosW < -1) return { always: 'day' };
+  const jNoon = julian(ds);
+  const jSet = julian(transit(Math.acos(cosW)));
+  return { sunrise: fromJulian(jNoon - (jSet - jNoon)), sunset: fromJulian(jSet) };
+}
+
+function isNightNow(now = Date.now()) {
+  const { lat, lon } = savedLocation();
+  const t = sunTimes(new Date(now), lat, lon);
+  if (t.always) return t.always === 'night';
+  return now < t.sunrise || now >= t.sunset;
+}
+
+let appliedTheme = null;
+function updateAutoNight({ force = false } = {}) {
+  const auto = autoNightToggle.checked;
+  const night = auto && isNightNow();
+  const theme = night ? 'night' : themeSelect.value;
+  if (theme !== appliedTheme || force) {
+    const switched = appliedTheme !== null && !force && auto;
+    appliedTheme = theme;
+    applyTheme(theme);
+    if (switched) toast(night ? 'Sunset — switched to night red light 🌙' : 'Sunrise — back to your daytime theme ☀️', { ms: 5000 });
+  }
+  renderAutoNightInfo();
+}
+
+function renderAutoNightInfo() {
+  const info = $('#auto-night-info');
+  if (!autoNightToggle.checked) { info.replaceChildren(); return; }
+  const loc = savedLocation();
+  const now = new Date();
+  const today = sunTimes(now, loc.lat, loc.lon);
+  const tomorrow = sunTimes(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1), loc.lat, loc.lon);
+  let text;
+  if (today.always) text = today.always === 'night' ? 'The sun stays down today — night mode all day.' : 'The sun stays up today — no night mode.';
+  else if (now.getTime() < today.sunrise) text = `Night mode until sunrise at ${fmtTimeOfDay(today.sunrise)}`;
+  else if (now.getTime() < today.sunset) text = `Night mode from sunset at ${fmtTimeOfDay(today.sunset)}${tomorrow.sunrise ? ` to ${fmtTimeOfDay(tomorrow.sunrise)}` : ''}`;
+  else text = `Night mode until sunrise at ${tomorrow.sunrise ? fmtTimeOfDay(tomorrow.sunrise) : 'tomorrow'}`;
+  info.replaceChildren(
+    `${text}${loc.exact ? '' : ' (estimated from your time zone · '}`,
+    loc.exact ? '' : el('button', { type: 'button', text: 'use my location', onclick: requestLocation }),
+    loc.exact ? '' : ')'
+  );
+}
+
+function requestLocation() {
+  if (!navigator.geolocation) { toast("This browser can't share its location."); return; }
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      // Two decimals (~1 km) is plenty for sun times.
+      const round = (x) => Math.round(x * 100) / 100;
+      writeLS(LOCATION_KEY, JSON.stringify({ lat: round(pos.coords.latitude), lon: round(pos.coords.longitude) }));
+      updateAutoNight();
+      toast('Location saved on this device for sunset times.', { ms: 3000 });
+    },
+    () => toast('Location not available — using an estimate from your time zone.', { ms: 4000 }),
+    { maximumAge: 24 * 3_600_000, timeout: 15_000 }
+  );
+}
+
+autoNightToggle.checked = readLS(AUTO_NIGHT_KEY) !== 'off'; // on by default
+autoNightToggle.addEventListener('change', () => {
+  writeLS(AUTO_NIGHT_KEY, autoNightToggle.checked ? 'on' : 'off');
+  if (autoNightToggle.checked && !readLS(LOCATION_KEY)) requestLocation();
+  updateAutoNight({ force: true });
+});
+updateAutoNight({ force: true });
+// Ask for location once, the first time auto night mode is used.
+if (autoNightToggle.checked && !readLS(LOCATION_KEY) && !readLS(LOCATION_KEY + ':asked')) {
+  writeLS(LOCATION_KEY + ':asked', '1');
+  requestLocation();
+}
 
 // ---------------------------------------------------------------------------
 // Collapsible dashboard sections (remembered per device)
@@ -2091,9 +2205,12 @@ let lastDashboard = Date.now();
 let currentDay = dayKey(Date.now());
 const lastSegment = new Map(); // timer id -> segment index seen on the last tick
 
+let lastAutoNightMinute = -1;
 function tick() {
   const now = Date.now();
   updateClock(now);
+  const minute = Math.floor(now / 60000);
+  if (minute !== lastAutoNightMinute) { lastAutoNightMinute = minute; updateAutoNight(); }
   const finished = [];
   let anyRunning = false;
   for (const t of state.timers) {

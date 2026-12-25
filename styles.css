@@ -463,3 +463,9 @@ select {
   --clock-a: #ff9c8e; --clock-b: #ff4b3a; --clock-glow: rgb(255 40 20 / 0.25);
 }
 :root[data-bg="night"] .btn.go { color: #1a0000; }
+
+.auto-night { flex-basis: 100%; display: grid; justify-items: center; gap: 2px; }
+.auto-night label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.auto-night input { accent-color: var(--accent); width: 16px; height: 16px; }
+.auto-night-info { font-size: 0.75rem; text-align: center; }
+.auto-night-info button { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }

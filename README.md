@@ -64,6 +64,11 @@ A clock app where **timers feed stopwatches that never reset on their own**.
   and a dim red *Night* mode for late sessions), collapsible dashboard
   sections, animated alarms, and keyboard shortcuts — **Space** start/pause,
   **R** reset, **F** focus mode, **Esc** exit.
+- **Automatic night mode:** from sunset to sunrise the app switches to the
+  dim red *Night* theme on its own, then back to your chosen background in the
+  morning. Sun times are worked out on your device from your location (asked
+  once; until allowed, estimated from your time zone) — nothing is sent
+  anywhere. Turn it off with the checkbox under *Background*.
 - **Export backup / Import backup** at the bottom saves your data to a JSON
   file and loads it back.
 
