@@ -68,7 +68,8 @@ A clock app where **timers feed stopwatches that never reset on their own**.
   dim red *Night* theme on its own, then back to your chosen background in the
   morning. Sun times are worked out on your device from your location (asked
   once; until allowed, estimated from your time zone) — nothing is sent
-  anywhere. Turn it off with the checkbox under *Background*.
+  anywhere. Turn it off with the checkbox under *Background*; picking
+  *Night* as your background also turns it off and keeps the red light on all day.
 - **Export backup / Import backup** at the bottom saves your data to a JSON
   file and loads it back.
 

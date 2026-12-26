@@ -22,7 +22,7 @@ const STORAGE_KEY = 'linked-clock-v1';
 const PRESET_MINUTES = [5, 10, 15, 20, 25, 30, 45, 60];
 const MAX_SOUND_BYTES = 15 * 1024 * 1024;
 const DEFAULT_RINGTONE = 'builtin:beeps';
-const APP_VERSION = '2026.12.25';
+const APP_VERSION = '2026.12.26';
 
 // ---------------------------------------------------------------------------
 // State & persistence
@@ -2007,6 +2007,11 @@ const themeSelect = $('#theme-select');
 try { themeSelect.value = localStorage.getItem(THEME_KEY) || 'aurora'; } catch {}
 themeSelect.addEventListener('change', () => {
   try { localStorage.setItem(THEME_KEY, themeSelect.value); } catch {}
+  // Picking Night means "red all the time", so stop switching at sunrise.
+  if (themeSelect.value === 'night' && autoNightToggle.checked) {
+    autoNightToggle.checked = false;
+    writeLS(AUTO_NIGHT_KEY, 'off');
+  }
   updateAutoNight({ force: true });
 });
 
@@ -2068,7 +2073,10 @@ let appliedTheme = null;
 function updateAutoNight({ force = false } = {}) {
   const auto = autoNightToggle.checked;
   const night = auto && isNightNow();
-  const theme = night ? 'night' : themeSelect.value;
+  // In the daytime use the chosen background; Night as a daytime choice would
+  // never switch back at sunrise, so fall back to Aurora.
+  const day = auto && themeSelect.value === 'night' ? 'aurora' : themeSelect.value;
+  const theme = night ? 'night' : day;
   if (theme !== appliedTheme || force) {
     const switched = appliedTheme !== null && !force && auto;
     appliedTheme = theme;
@@ -2115,6 +2123,10 @@ function requestLocation() {
 autoNightToggle.checked = readLS(AUTO_NIGHT_KEY) !== 'off'; // on by default
 autoNightToggle.addEventListener('change', () => {
   writeLS(AUTO_NIGHT_KEY, autoNightToggle.checked ? 'on' : 'off');
+  if (autoNightToggle.checked && themeSelect.value === 'night') {
+    themeSelect.value = 'aurora';
+    writeLS(THEME_KEY, 'aurora');
+  }
   if (autoNightToggle.checked && !readLS(LOCATION_KEY)) requestLocation();
   updateAutoNight({ force: true });
 });
